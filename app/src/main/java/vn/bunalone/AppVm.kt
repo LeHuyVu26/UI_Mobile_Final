@@ -3,13 +3,14 @@ package vn.bunalone
 import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 
-data class CartLine(val item: MenuItemDto, val qty: Int, val note: String)
+data class CartLine(val item: MenuItemDto, val qty: Int, val note: String, val modifierIds: List<String> = emptyList())
 
 fun money(s: String?): Double = s?.toDoubleOrNull() ?: 0.0
 fun vnd(d: Double): String = "%,.0fđ".format(d).replace(',', '.')
@@ -25,7 +26,11 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     var items by mutableStateOf(listOf<MenuItemDto>())
     var promos by mutableStateOf(listOf<PromoDto>())
     var orders by mutableStateOf(listOf<OrderDto>())
-    var delivery by mutableStateOf<DeliveryDto?>(null)
+    val deliveries = mutableStateMapOf<String, DeliveryDto>()
+    var quote by mutableStateOf<DeliveryQuoteRes?>(null)
+    var quoteAddress by mutableStateOf<AddressReq?>(null)
+    var provider by mutableStateOf("AHAMOVE")
+    var lastNotification by mutableStateOf<NotificationEventDto?>(null)
     val cart = mutableStateListOf<CartLine>()
     var loading by mutableStateOf(false)
     var msg by mutableStateOf<String?>(null)
@@ -48,7 +53,28 @@ class AppVm(app: Application) : AndroidViewModel(app) {
             restaurants = Net.api.restaurants().items
             rest = restaurants.firstOrNull { it.id == prefs.getString("rest", null) } ?: restaurants.firstOrNull()
         }
-        loadMenu(); loadOrders()
+        loadMenu(); loadOrders(); startNotifications()
+    }
+
+    private fun startNotifications() {
+        NotificationClient.stop()
+        NotificationClient.start(Net.token) { event ->
+            lastNotification = event
+            when (event.type) {
+                "NEW_ORDER" -> {
+                    msg = event.message
+                    refreshOrders()
+                }
+                "ORDER_STATUS" -> {
+                    msg = event.message
+                    refreshOrders()
+                }
+                "DELIVERY_STATUS" -> {
+                    msg = event.message
+                    refreshOrders(); loadDelivery(event.orderId)
+                }
+            }
+        }
     }
 
     fun login(email: String, pw: String) = run {
@@ -63,8 +89,10 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        NotificationClient.stop()
         Net.token = null; prefs.edit().remove("token").apply()
         user = null; rest = null; orders = emptyList(); cart.clear(); items = emptyList(); cats = emptyList()
+        quote = null; quoteAddress = null; deliveries.clear(); lastNotification = null
     }
 
     fun createRestaurant(b: RestaurantReq) = run {
@@ -72,7 +100,11 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         restaurants = listOf(r); rest = r; loadMenu(); msg = "Đã tạo quán"
     }
 
-    fun pickRestaurant(r: RestaurantDto) { rest = r; prefs.edit().putString("rest", r.id).apply(); cart.clear(); run { loadMenu() } }
+    fun pickRestaurant(r: RestaurantDto) {
+        rest = r; prefs.edit().putString("rest", r.id).apply(); cart.clear()
+        quote = null; quoteAddress = null
+        run { loadMenu() }
+    }
 
     private suspend fun loadMenu() {
         val r = rest ?: return
@@ -86,14 +118,28 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     }
 
     //giỏ hàng
-    fun addToCart(item: MenuItemDto, note: String) {
+    fun addToCart(item: MenuItemDto, note: String, modifierIds: List<String> = emptyList()) {
         val n = note.trim()
-        val i = cart.indexOfFirst { it.item.id == item.id && it.note == n }
-        if (i >= 0) cart[i] = cart[i].copy(qty = cart[i].qty + 1) else cart.add(CartLine(item, 1, n))
+        val i = cart.indexOfFirst { it.item.id == item.id && it.note == n && it.modifierIds == modifierIds }
+        if (i >= 0) cart[i] = cart[i].copy(qty = cart[i].qty + 1) else cart.add(CartLine(item, 1, n, modifierIds))
     }
     fun changeQty(index: Int, d: Int) { val l = cart[index]; if (l.qty + d <= 0) cart.removeAt(index) else cart[index] = l.copy(qty = l.qty + d) }
-    fun subtotal() = cart.sumOf { unitPrice(it.item) * it.qty }
-    fun deliveryFee() = money(rest?.deliveryFee)
+    fun subtotal() = cart.sumOf { (unitPrice(it.item) + it.modifierIds.sumOf { modId -> money(it.item.modifierGroups.flatMap { it.modifiers }.firstOrNull { it.id == modId }?.price ?: "0") }) * it.qty }
+    fun deliveryFee() = quote?.fee?.let { money(it) } ?: money(rest?.deliveryFee)
+
+    fun requestQuote(address: AddressReq, selectedProvider: String = provider) = run {
+        val r = rest ?: return@run
+        provider = selectedProvider
+        quote = Net.api.deliveryQuote(
+            DeliveryQuoteReq(
+                pickup = AddressReq(r.street, r.ward, r.district, r.city, latitude = r.latitude, longitude = r.longitude),
+                dropoff = address,
+                provider = selectedProvider,
+            )
+        )
+        quoteAddress = address
+        msg = "Báo giá ship: ${vnd(deliveryFee())}"
+    }
 
     fun discountEstimate(code: String): Double {
         val p = promos.firstOrNull { it.code.equals(code.trim(), true) && it.status == "ACTIVE" } ?: return 0.0
@@ -106,23 +152,46 @@ class AppVm(app: Application) : AndroidViewModel(app) {
 
     fun placeOrder(a: AddressReq, code: String, note: String, method: String, onDone: () -> Unit) = run {
         val r = rest ?: return@run
-        val body = OrderReq(r.id, cart.map { OrderItemReq(it.item.id, it.qty, it.note.ifBlank { null }) }, a, code.trim().ifBlank { null }, note.ifBlank { null })
+        if (quote == null || quoteAddress != a) {
+            msg = "Vui lòng bấm Báo giá ship trước khi đặt hàng"
+            return@run
+        }
+        val body = OrderReq(
+            r.id, cart.map { OrderItemReq(it.item.id, it.qty, it.note.ifBlank { null }, it.modifierIds) },
+            a, code.trim().ifBlank { null }, note.ifBlank { null }, provider,
+        )
         val o = Net.api.createOrder(body)
         Net.api.pay(o.id, PayReq(method))
-        cart.clear(); loadOrders(); msg = "Đặt hàng thành công"; onDone()
+        cart.clear(); quote = null; quoteAddress = null
+        loadOrders(); msg = "Đặt hàng thành công"; onDone()
     }
 
     fun reorder(o: OrderDto) {
         cart.clear(); var miss = 0
         o.items.forEach { l ->
             val it = items.firstOrNull { x -> x.id == l.menuItemId && x.status == "AVAILABLE" }
-            if (it == null) miss++ else cart.add(CartLine(it, l.quantity, l.note.orEmpty()))
+            val modIds = l.modifiers.map { it.id }
+            if (it == null) miss++ else cart.add(CartLine(it, l.quantity, l.note.orEmpty(), modIds))
         }
         msg = if (miss > 0) "Đã thêm lại, $miss món hiện không bán" else "Đã thêm lại các món vào giỏ"
     }
 
+    fun deliveryFor(orderId: String): DeliveryDto? = deliveries[orderId]
+
     fun loadDelivery(orderId: String) = viewModelScope.launch {
-        delivery = try { Net.api.delivery(orderId) } catch (e: Exception) { null }
+        val d = try { Net.api.delivery(orderId) } catch (e: Exception) { null }
+        if (d == null) deliveries.remove(orderId) else deliveries[orderId] = d
+    }
+
+    fun dispatch(orderId: String, selectedProvider: String = provider) = run {
+        deliveries[orderId] = Net.api.dispatchDelivery(orderId, DeliveryDispatchReq(selectedProvider))
+        loadOrders(); msg = "Đã gọi shipper"
+    }
+
+    fun setBusy(minutes: Int?) = run {
+        val r = rest ?: return@run
+        rest = Net.api.setBusy(r.id, BusyReq(minutes))
+        msg = if (minutes == null) "Đã xoá trạng thái bận" else "Quán bận ${minutes} phút"
     }
 
     fun setStatus(id: String, status: String, reason: String? = null) = run {
@@ -144,11 +213,13 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     //thực đơn
     fun addCat(name: String) = run { val r = rest ?: return@run; Net.api.addCategory(r.id, CatReq(name.trim(), cats.size)); loadMenu(); msg = "Đã thêm danh mục" }
     fun delCat(id: String) = run { Net.api.delCategory(id); loadMenu(); msg = "Đã xoá danh mục" }
-    fun addItem(catId: String, name: String, desc: String, price: Double) = run {
+    fun addItem(catId: String, name: String, desc: String, price: Double, allergens: List<String> = emptyList(), groups: List<ModifierGroupReq> = emptyList()) = run {
         val r = rest ?: return@run
-        Net.api.addItem(r.id, ItemReq(catId, name.trim(), desc.trim().ifBlank { null }, price)); loadMenu(); msg = "Đã thêm món"
+        Net.api.addItem(r.id, ItemReq(catId, name.trim(), desc.trim().ifBlank { null }, price, allergens = allergens, modifierGroups = groups))
+        loadMenu(); msg = "Đã thêm món"
     }
-    fun setPrice(id: String, price: Double) = run { Net.api.patchItem(id, ItemPatch(price = price)); loadMenu(); msg = "Đã đổi giá" }
+    fun patchItem(id: String, patch: ItemPatch) = run { Net.api.patchItem(id, patch); loadMenu(); msg = "Đã cập nhật món" }
+    fun setPrice(id: String, price: Double) = patchItem(id, ItemPatch(price = price))
     fun delItem(id: String) = run { Net.api.delItem(id); loadMenu(); msg = "Đã xoá món" }
 
     //khuyến mãi
@@ -157,9 +228,10 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     fun delPromo(id: String) = run { Net.api.delPromo(id); loadMenu(); msg = "Đã xoá mã" }
 
     //thông tin quán
-    fun saveShop(fee: Double, min: Double, open: String, close: String) = run {
+    fun saveShop(fee: Double, min: Double, open: String, close: String) = saveShop(RestPatch(fee, min, open, close))
+    fun saveShop(patch: RestPatch) = run {
         val r = rest ?: return@run
-        rest = Net.api.patchRestaurant(r.id, RestPatch(fee, min, open, close)); msg = "Đã lưu thay đổi"
+        rest = Net.api.patchRestaurant(r.id, patch); msg = "Đã lưu thay đổi"
     }
     fun toggleShop() = run {
         val r = rest ?: return@run
