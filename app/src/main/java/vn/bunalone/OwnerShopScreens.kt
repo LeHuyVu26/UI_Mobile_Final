@@ -1,24 +1,49 @@
 package vn.bunalone
 
+import android.app.TimePickerDialog
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.Locale
+
+private fun showTimePicker(context: android.content.Context, initialTime: String, onTimeSelected: (String) -> Unit) {
+    val parts = initialTime.split(":")
+    val hour = parts.getOrNull(0)?.toIntOrNull() ?: 6
+    val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+    TimePickerDialog(
+        context,
+        { _, h, m ->
+            val formatted = String.format(Locale.US, "%02d:%02d", h, m)
+            onTimeSelected(formatted)
+        },
+        hour,
+        minute,
+        true
+    ).show()
+}
 
 @Composable
 fun OwnerShop(vm: AppVm) {
+    val context = LocalContext.current
     val r = vm.rest ?: return
     var fee by remember(r.id, r.deliveryFee) { mutableStateOf(money(r.deliveryFee).toLong().toString()) }
     var min by remember(r.id, r.minOrder) { mutableStateOf(money(r.minOrder).toLong().toString()) }
-    var open by remember(r.id, r.opening) { mutableStateOf(r.opening.take(5)) }
-    var close by remember(r.id, r.closing) { mutableStateOf(r.closing.take(5)) }
+    var open by remember(r.id, r.opening) { mutableStateOf(r.opening.take(5).ifBlank { "06:00" }) }
+    var close by remember(r.id, r.closing) { mutableStateOf(r.closing.take(5).ifBlank { "21:00" }) }
     var lat by remember(r.id, r.latitude) { mutableStateOf(r.latitude.orEmpty()) }
     var lng by remember(r.id, r.longitude) { mutableStateOf(r.longitude.orEmpty()) }
+    var showMapPicker by remember { mutableStateOf(false) }
+
     val weekly = remember(r.id, r.weeklySchedule) {
         mutableStateMapOf<String, DayScheduleDto>().apply { putAll(r.weeklySchedule) }
     }
@@ -29,6 +54,18 @@ fun OwnerShop(vm: AppVm) {
     var cClosed by remember { mutableStateOf(false) }
     val on = r.status == "ACTIVE"
 
+    if (showMapPicker) {
+        LocationPickerModal(
+            initialLat = lat,
+            initialLng = lng,
+            onDismissRequest = { showMapPicker = false },
+            onLocationSelected = { newLat, newLng, _ ->
+                lat = newLat
+                lng = newLng
+            }
+        )
+    }
+
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(r.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Card(Modifier.fillMaxWidth()) {
@@ -37,7 +74,10 @@ fun OwnerShop(vm: AppVm) {
                     Text(if (on) "Đang mở cửa, nhận đơn" else "Đã đóng cửa, không nhận đơn", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     if (on) OutlinedButton({ vm.toggleShop() }) { Text("Đóng cửa") } else Button({ vm.toggleShop() }) { Text("Mở cửa") }
                 }
-                Text(listOf(r.street, r.ward, r.district, r.city).filter { it.isNotBlank() }.joinToString(", "), color = MaterialTheme.colorScheme.outline)
+                val fullAddr = r.address.ifBlank { listOf(r.street, r.ward, r.district, r.city).filter { it.isNotBlank() }.joinToString(", ") }
+                if (fullAddr.isNotBlank()) {
+                    Text("📍 $fullAddr", color = MaterialTheme.colorScheme.outline)
+                }
                 r.busyUntil?.let { Text("Đang bận đến: $it", color = MaterialTheme.colorScheme.error) }
                 Text("Tạm bận (không nhận đơn)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -51,13 +91,58 @@ fun OwnerShop(vm: AppVm) {
                 Text("Cài đặt giao hàng", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(fee, { fee = it }, label = { Text("Phí giao hàng (đ)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 OutlinedTextField(min, { min = it }, label = { Text("Đơn tối thiểu (đ)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(open, { open = it }, label = { Text("Mở cửa (HH:MM)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(close, { close = it }, label = { Text("Đóng cửa (HH:MM)") }, modifier = Modifier.weight(1f), singleLine = true)
+                    Box(modifier = Modifier.weight(1f).clickable { showTimePicker(context, open) { open = it } }) {
+                        OutlinedTextField(
+                            value = open,
+                            onValueChange = {},
+                            label = { Text("Mở cửa (HH:MM)") },
+                            trailingIcon = { Icon(Icons.Default.Schedule, contentDescription = "Chọn giờ mở") },
+                            readOnly = true,
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                disabledBorderColor = MaterialTheme.colorScheme.outline,
+                                disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f).clickable { showTimePicker(context, close) { close = it } }) {
+                        OutlinedTextField(
+                            value = close,
+                            onValueChange = {},
+                            label = { Text("Đóng cửa (HH:MM)") },
+                            trailingIcon = { Icon(Icons.Default.Schedule, contentDescription = "Chọn giờ đóng") },
+                            readOnly = true,
+                            enabled = false,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                                disabledBorderColor = MaterialTheme.colorScheme.outline,
+                                disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(lat, { lat = it }, label = { Text("Vĩ độ (ship)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(lng, { lng = it }, label = { Text("Kinh độ (ship)") }, modifier = Modifier.weight(1f), singleLine = true)
+
+                if (lat.isNotBlank() && lng.isNotBlank()) {
+                    Text(
+                        "📍 Vị trí bản đồ: Vĩ độ $lat, Kinh độ $lng",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Button(
+                    onClick = { showMapPicker = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+                ) {
+                    Text("📍 Chọn / Đổi vị trí trên bản đồ")
                 }
                 Button({
                     val badWeekly = weekly.values.any { it.closed != true && (!validHhMm(it.open) || !validHhMm(it.close)) }
@@ -120,11 +205,9 @@ fun OwnerShop(vm: AppVm) {
 
 @Composable
 fun CreateRestaurant(vm: AppVm) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf("") }
-    var street by remember { mutableStateOf("") }
-    var ward by remember { mutableStateOf("") }
-    var district by remember { mutableStateOf("") }
-    var city by remember { mutableStateOf("TP. Hồ Chí Minh") }
+    var address by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var open by remember { mutableStateOf("06:00") }
     var close by remember { mutableStateOf("21:00") }
@@ -132,28 +215,142 @@ fun CreateRestaurant(vm: AppVm) {
     var min by remember { mutableStateOf("0") }
     var lat by remember { mutableStateOf("") }
     var lng by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+    var showMapPicker by remember { mutableStateOf(false) }
+
+    if (showMapPicker) {
+        LocationPickerModal(
+            initialLat = lat,
+            initialLng = lng,
+            onDismissRequest = { showMapPicker = false },
+            onLocationSelected = { newLat, newLng, locAddress ->
+                lat = newLat
+                lng = newLng
+                val filledAddr = locAddress.fullAddress.ifBlank { locAddress.street }
+                if (filledAddr.isNotBlank()) {
+                    address = filledAddr
+                }
+            }
+        )
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text("Tạo quán của bạn", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             TextButton({ vm.logout() }) { Text("Đăng xuất") }
         }
-        for ((v, set, label) in listOf(
-            Triple(name, { s: String -> name = s }, "Tên quán"), Triple(street, { s: String -> street = s }, "Số nhà, đường"),
-            Triple(ward, { s: String -> ward = s }, "Phường/Xã"), Triple(district, { s: String -> district = s }, "Quận/Huyện"),
-            Triple(city, { s: String -> city = s }, "Tỉnh/Thành phố"), Triple(phone, { s: String -> phone = s }, "SĐT quán (10–15 số)"),
-            Triple(open, { s: String -> open = s }, "Giờ mở cửa (HH:MM)"), Triple(close, { s: String -> close = s }, "Giờ đóng cửa (HH:MM)"),
-            Triple(fee, { s: String -> fee = s }, "Phí giao hàng (đ)"), Triple(min, { s: String -> min = s }, "Đơn tối thiểu (đ)"),
-            Triple(lat, { s: String -> lat = s }, "Vĩ độ (tuỳ chọn)"), Triple(lng, { s: String -> lng = s }, "Kinh độ (tuỳ chọn)"),
-        )) OutlinedTextField(v, set, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("Tên quán") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        Button(
+            onClick = { showMapPicker = true },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer)
+        ) {
+            Text("📍 Chọn vị trí trên bản đồ")
+        }
+
+        if (lat.isNotBlank() && lng.isNotBlank()) {
+            Text(
+                "📍 Vị trí bản đồ: Vĩ độ $lat, Kinh độ $lng",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it },
+            label = { Text("Địa chỉ cửa hàng (tự điền từ bản đồ / có thể sửa)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            label = { Text("SĐT quán (10–15 số)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(modifier = Modifier.weight(1f).clickable { showTimePicker(context, open) { open = it } }) {
+                OutlinedTextField(
+                    value = open,
+                    onValueChange = {},
+                    label = { Text("Giờ mở (HH:MM)") },
+                    trailingIcon = { Icon(Icons.Default.Schedule, contentDescription = "Chọn giờ mở") },
+                    readOnly = true,
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                        disabledBorderColor = MaterialTheme.colorScheme.outline,
+                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
+            }
+            Box(modifier = Modifier.weight(1f).clickable { showTimePicker(context, close) { close = it } }) {
+                OutlinedTextField(
+                    value = close,
+                    onValueChange = {},
+                    label = { Text("Giờ đóng (HH:MM)") },
+                    trailingIcon = { Icon(Icons.Default.Schedule, contentDescription = "Chọn giờ đóng") },
+                    readOnly = true,
+                    enabled = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                        disabledBorderColor = MaterialTheme.colorScheme.outline,
+                        disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = fee,
+                onValueChange = { fee = it },
+                label = { Text("Phí giao hàng (đ)") },
+                modifier = Modifier.weight(1f),
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = min,
+                onValueChange = { min = it },
+                label = { Text("Đơn tối thiểu (đ)") },
+                modifier = Modifier.weight(1f),
+                singleLine = true
+            )
+        }
+
         Button({
-            if (listOf(name, street, ward, district, city, phone).any { it.isBlank() }) vm.msg = "Nhập đầy đủ tên và địa chỉ quán"
+            if (listOf(name, address, phone).any { it.isBlank() }) vm.msg = "Nhập đầy đủ tên, địa chỉ và SĐT quán"
             else if (!Regex("^(\\+84|0)[35789]\\d{8}$").matches(phone.trim())) vm.msg = "SĐT không hợp lệ (VD 0912345678)"
             else vm.createRestaurant(
                 RestaurantReq(
-                    name.trim(), street.trim(), ward.trim(), district.trim(), city.trim(), phone.trim(),
-                    open.trim(), close.trim(), 10.0, money(min), money(fee), "ACTIVE", lat.ifBlank { null }, lng.ifBlank { null },
+                    name = name.trim(),
+                    address = address.trim(),
+                    phone = phone.trim(),
+                    opening = open.trim(),
+                    closing = close.trim(),
+                    radiusKm = 10.0,
+                    minOrder = money(min),
+                    deliveryFee = money(fee),
+                    status = "ACTIVE",
+                    latitude = lat.ifBlank { null },
+                    longitude = lng.ifBlank { null }
                 )
             )
-        }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Tạo quán") }
+        }, Modifier.fillMaxWidth().padding(top = 4.dp)) { Text("Tạo quán") }
     }
 }

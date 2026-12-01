@@ -16,7 +16,7 @@ import kotlinx.serialization.Serializable
     val id: String, val name: String, val status: String = "",
     @SerialName("minimum_order_amount") val minOrder: String = "0", @SerialName("delivery_fee") val deliveryFee: String = "0",
     @SerialName("opening_time") val opening: String = "", @SerialName("closing_time") val closing: String = "",
-    val street: String = "", val ward: String = "", val district: String = "", val city: String = "",
+    val address: String = "", val street: String = "", val ward: String = "", val district: String = "", val city: String = "",
     val latitude: String? = null, val longitude: String? = null,
     @SerialName("busy_until") val busyUntil: String? = null,
     @SerialName("weekly_schedule") val weeklySchedule: Map<String, DayScheduleDto> = emptyMap(),
@@ -25,18 +25,19 @@ import kotlinx.serialization.Serializable
 @Serializable data class RestPatch(
     @SerialName("delivery_fee") val deliveryFee: Double? = null, @SerialName("minimum_order_amount") val minOrder: Double? = null,
     @SerialName("opening_time") val opening: String? = null, @SerialName("closing_time") val closing: String? = null,
-    val status: String? = null, val latitude: String? = null, val longitude: String? = null,
+    val status: String? = null, val address: String? = null, val latitude: String? = null, val longitude: String? = null,
     @SerialName("busy_until") val busyUntil: String? = null,
     @SerialName("weekly_schedule") val weeklySchedule: Map<String, DayScheduleDto>? = null,
     @SerialName("custom_schedules") val customSchedules: List<CustomScheduleDto>? = null,
 )
 @Serializable data class BusyReq(@SerialName("duration_minutes") val durationMinutes: Int? = null)
 @Serializable data class RestaurantReq(
-    val name: String, val street: String, val ward: String, val district: String, val city: String, val phone: String,
+    val name: String, val address: String, val phone: String,
     @SerialName("opening_time") val opening: String, @SerialName("closing_time") val closing: String,
     @SerialName("delivery_radius_km") val radiusKm: Double = 10.0, @SerialName("minimum_order_amount") val minOrder: Double = 0.0,
     @SerialName("delivery_fee") val deliveryFee: Double = 0.0, val status: String = "ACTIVE",
     val latitude: String? = null, val longitude: String? = null,
+    val street: String = "", val ward: String = "", val district: String = "", val city: String = "",
 )
 
 @Serializable data class CatReq(val name: String, @SerialName("display_order") val displayOrder: Int = 0)
