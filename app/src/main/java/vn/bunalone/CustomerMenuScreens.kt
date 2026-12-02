@@ -89,11 +89,15 @@ private fun ItemPicker(vm: AppVm, m: MenuItemDto, onClose: () -> Unit) {
     val selected = remember { mutableStateMapOf<String, MutableList<String>>() }
     val ids = selected.values.flatten().toList()
     val valid = m.modifierGroups.all { g -> (selected[g.id]?.size ?: 0) >= g.minSelection }
+    val itemAvailable = m.status == "AVAILABLE"
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(m.name) },
         text = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!itemAvailable) {
+                    Text("Món này đã hết", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
                 if (m.allergens.isNotEmpty()) Text("Chất dị ứng: ${m.allergens.joinToString(", ")}", color = Color(0xFFB71C1C))
                 m.modifierGroups.forEach { g ->
                     Card(Modifier.fillMaxWidth()) {
@@ -133,7 +137,7 @@ private fun ItemPicker(vm: AppVm, m: MenuItemDto, onClose: () -> Unit) {
                 val fullNote = listOf(note.trim(), names.joinToString(", ")).filter { it.isNotBlank() }.joinToString("; ")
                 vm.addToCart(m, fullNote, ids)
                 onClose()
-            }, enabled = valid) { Text("Thêm · ${vnd(unitPrice(m) + ids.sumOf { id -> money(m.modifierGroups.flatMap { it.modifiers }.firstOrNull { it.id == id }?.price ?: "0") })}") }
+            }, enabled = valid && itemAvailable) { Text("Thêm · ${vnd(unitPrice(m) + ids.sumOf { id -> money(m.modifierGroups.flatMap { it.modifiers }.firstOrNull { it.id == id }?.price ?: "0") })}") }
         },
         dismissButton = { TextButton(onClose) { Text("Huỷ") } },
     )

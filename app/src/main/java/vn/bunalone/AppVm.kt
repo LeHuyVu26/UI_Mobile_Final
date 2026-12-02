@@ -114,12 +114,28 @@ class AppVm(app: Application) : AndroidViewModel(app) {
 
     fun refreshOrders() = run { loadOrders() }
 
+    /** Khi chủ quán nhấn vào đơn: tải lại đơn mới nhất từ backend */
+    fun refreshOrder(orderId: String) = viewModelScope.launch {
+        val fresh = try { Net.api.order(orderId) } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            msg = "Không tải được đơn: ${Net.err(e)}"
+            return@launch
+        }
+        val old = orders.firstOrNull { it.id == orderId }
+        orders = if (old == null) orders + fresh else orders.map { if (it.id == orderId) fresh else it }
+        if (old != null && old.status != fresh.status) msg = "Đơn #${orderId.take(6)}: ${statusVi(fresh.status)}"
+    }
+
     private suspend fun loadOrders() {
         orders = Net.api.orders().items.map { Net.api.order(it.id) }
     }
 
     //giỏ hàng
     fun addToCart(item: MenuItemDto, note: String, modifierIds: List<String> = emptyList()) {
+        if (item.status != "AVAILABLE") {
+            msg = "Món ${item.name} đã hết, không thể thêm vào giỏ"
+            return
+        }
         val n = note.trim()
         val i = cart.indexOfFirst { it.item.id == item.id && it.note == n && it.modifierIds == modifierIds }
         if (i >= 0) cart[i] = cart[i].copy(qty = cart[i].qty + 1) else cart.add(CartLine(item, 1, n, modifierIds))
@@ -195,6 +211,41 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     fun loadDelivery(orderId: String) = viewModelScope.launch {
         val d = try { Net.api.delivery(orderId) } catch (e: Exception) { null }
         if (d == null) deliveries.remove(orderId) else deliveries[orderId] = d
+    }
+
+    /** Lấy báo giá ship cho đơn hàng (dùng địa chỉ quán làm pickup, địa chỉ đơn làm dropoff) */
+    fun getOrderQuote(order: OrderDto, selectedProvider: String = provider) = viewModelScope.launch {
+        val r = rest ?: return@launch
+        if (order.address == null || order.address!!.address.isBlank()) {
+            msg = "Đơn hàng thiếu địa chỉ giao"
+            return@launch
+        }
+        try {
+            val quote = Net.api.deliveryQuote(
+                DeliveryQuoteReq(
+                    pickup = AddressBody(r.addressLine, r.latitude?.toDoubleOrNull(), r.longitude?.toDoubleOrNull()),
+                    dropoff = order.address!!,
+                    provider = selectedProvider,
+                )
+            )
+            deliveries[order.id] = deliveries[order.id]?.copy(
+                fee = quote.fee,
+                distanceKm = quote.distanceKm,
+                estimatedDurationMinutes = quote.estimatedDurationMinutes,
+                provider = quote.provider
+            ) ?: DeliveryDto(
+                status = "PENDING_DISPATCH",
+                provider = quote.provider,
+                fee = quote.fee,
+                distanceKm = quote.distanceKm,
+                estimatedDurationMinutes = quote.estimatedDurationMinutes,
+                pickupAddress = AddressBody(r.addressLine, r.latitude?.toDoubleOrNull(), r.longitude?.toDoubleOrNull()),
+                dropoffAddress = order.address,
+            )
+            msg = "Đã lấy báo giá ship"
+        } catch (e: Exception) {
+            msg = "Lỗi báo giá: ${Net.err(e)}"
+        }
     }
 
     fun dispatch(orderId: String, selectedProvider: String = provider) = run {

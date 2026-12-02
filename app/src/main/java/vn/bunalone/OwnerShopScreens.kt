@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import java.util.Locale
 
 private fun showTimePicker(context: android.content.Context, initialTime: String, onTimeSelected: (String) -> Unit) {
@@ -80,12 +85,8 @@ fun OwnerShop(vm: AppVm) {
                 if (addr.isNotBlank()) {
                     Text("📍 $addr", color = MaterialTheme.colorScheme.outline)
                 }
-                r.busyUntil?.let { Text("Đang bận đến: $it", color = MaterialTheme.colorScheme.error) }
-                Text("Tạm bận (không nhận đơn)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (m in listOf(15, 30, 60, 1440)) Button({ vm.setBusy(m) }) { Text(if (m == 1440) "1 ngày" else "$m phút") }
-                }
-                TextButton({ vm.setBusy(null) }) { Text("Xoá trạng thái bận") }
+                // Tạm bận section
+                BusyStateSection(restaurant = r, vm = vm)
             }
         }
         Card(Modifier.fillMaxWidth()) {
@@ -286,7 +287,7 @@ fun CreateRestaurant(vm: AppVm) {
             label = { Text("Địa chỉ cửa hàng") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            supportingText = { Text("Nhập địa chỉ đầy đủ (tự điền khi chọn trên bản đồ, có thể sửa)") }
+            supportingText = { Text("Nhập địa chỉ đầy đủ (tự điền khi chọn trên bản đồ, có thể sửa") }
         )
 
         OutlinedTextField(
@@ -372,5 +373,243 @@ fun CreateRestaurant(vm: AppVm) {
                 )
             )
         }, Modifier.fillMaxWidth().padding(top = 4.dp)) { Text("Tạo quán") }
+    }
+}
+
+@Composable
+fun BusyStateSection(restaurant: RestaurantDto, vm: AppVm) {
+    val busyUntil = restaurant.busyUntil
+    val isBusy = busyUntil != null
+    var showCustomTimeDialog by remember { mutableStateOf(false) }
+    var hours by remember { mutableIntStateOf(0) }
+    var minutes by remember { mutableIntStateOf(30) }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Header with status indicator
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Status indicator icon
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .background(
+                            if (isBusy) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary,
+                            shape = CircleShape
+                        )
+                )
+                Column(horizontalAlignment = Alignment.Start) {
+                    Text(
+                        if (isBusy) "Tạm bận" else "Sẵn sàng nhận đơn",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isBusy) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                    if (isBusy) {
+                        Text(
+                            "Không nhận đơn đến $busyUntil",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Divider
+        HorizontalDivider()
+
+        if (isBusy) {
+            // Busy state - show countdown and clear button
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Info card
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.Start) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.Schedule,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    "Đang bận đến: $busyUntil",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            Text(
+                                "Khách hàng không thể đặt đơn trong khoảng thời gian này",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { vm.setBusy(null) },
+                            modifier = Modifier.padding(start = 8.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer)
+                        ) {
+                            Text("Xoá trạng thái bận")
+                        }
+                    }
+                }
+            }
+        } else {
+            // Not busy - quick actions to set busy
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Chọn thời gian tạm bận nhanh",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Quick busy buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(15, 30, 60, 1440).forEach { minutes ->
+                        val label = if (minutes == 1440) "1 ngày" else "$minutes phút"
+                        val color = when (minutes) {
+                            15 -> MaterialTheme.colorScheme.tertiaryContainer
+                            30 -> MaterialTheme.colorScheme.secondaryContainer
+                            60 -> MaterialTheme.colorScheme.primaryContainer
+                            1440 -> MaterialTheme.colorScheme.errorContainer
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                        val contentColor = when (minutes) {
+                            15 -> MaterialTheme.colorScheme.onTertiaryContainer
+                            30 -> MaterialTheme.colorScheme.onSecondaryContainer
+                            60 -> MaterialTheme.colorScheme.onPrimaryContainer
+                            1440 -> MaterialTheme.colorScheme.onErrorContainer
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+
+                        Button(
+                            onClick = { vm.setBusy(minutes) },
+                            modifier = Modifier.weight(1f, fill = true).height(48.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = color,
+                                contentColor = contentColor
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // Custom time button
+                OutlinedButton(
+                    onClick = { showCustomTimeDialog = true },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Text("Tuỳ chỉnh thời gian", modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    // Custom time dialog
+    if (showCustomTimeDialog) {
+        val totalMinutes = hours * 60 + minutes
+        val isValid = totalMinutes > 0
+        AlertDialog(
+            onDismissRequest = { showCustomTimeDialog = false; hours = 0; minutes = 30 },
+            title = { Text("Tuỳ chỉnh thời gian tạm bận") },
+            text = {
+                Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text("Chọn thời gian:", style = MaterialTheme.typography.bodyMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Hours
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Giờ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedTextField(
+                                value = hours.toString(),
+                                onValueChange = { hours = it.toIntOrNull() ?: 0 },
+                                label = { Text("Giờ") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        // Minutes
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Phút", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            OutlinedTextField(
+                                value = minutes.toString(),
+                                onValueChange = { minutes = it.toIntOrNull() ?: 0 },
+                                label = { Text("Phút") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    if (totalMinutes > 0) {
+                        val timeText = StringBuilder()
+                        if (hours > 0) timeText.append("$hours giờ ")
+                        if (minutes > 0) timeText.append("$minutes phút")
+                        Text(
+                            "Sẽ tạm bận trong $totalMinutes phút (${timeText})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (isValid) {
+                            vm.setBusy(totalMinutes)
+                            showCustomTimeDialog = false
+                            hours = 0
+                            minutes = 30
+                        }
+                    },
+                    enabled = isValid
+                ) {
+                    Text("Xác nhận")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomTimeDialog = false; hours = 0; minutes = 30 }) { Text("Huỷ") }
+            }
+        )
     }
 }

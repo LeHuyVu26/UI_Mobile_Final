@@ -1,6 +1,7 @@
 package vn.bunalone
 
 import android.media.RingtoneManager
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -54,7 +55,7 @@ fun OwnerOrders(vm: AppVm) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text("Đơn đang xử lý (${active.size})", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Cập nhật theo thông báo thời gian thực", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+            Text("Chạm vào đơn để cập nhật trạng thái mới nhất", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
         }
         if (active.isEmpty()) item { Text("Chưa có đơn nào cần xử lý.", color = Color.Gray) }
         items(active) { o -> OwnerOrderCard(vm, o) { reject = o } }
@@ -80,9 +81,14 @@ fun OwnerOrderCard(vm: AppVm, o: OrderDto, onReject: () -> Unit) {
         "COMPLETED" -> "Đã thanh toán"; "REFUNDED" -> "Đã hoàn tiền"; "FAILED" -> "Thanh toán lỗi"; else -> "Chờ thanh toán"
     }
     val needShip = o.status in listOf("READY_FOR_PICKUP", "DISPATCHED", "DELIVERING")
+    val canQuote = o.status in listOf("CONFIRMED", "PREPARING", "READY_FOR_PICKUP")
     LaunchedEffect(o.id, o.status) { if (needShip) vm.loadDelivery(o.id) }
+    val delivery = vm.deliveryFor(o.id)
+
     Card(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .clickable { vm.refreshOrder(o.id) },
         colors = CardDefaults.cardColors(containerColor = if (o.status == "PENDING") Color(0xFFFFF3CD) else MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -111,13 +117,39 @@ fun OwnerOrderCard(vm: AppVm, o: OrderDto, onReject: () -> Unit) {
             }
             o.notes?.takeIf { it.isNotBlank() }?.let { Text("Khách ghi chú: $it", color = Color.Gray) }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text(pay); Text(vnd(money(o.total)), fontWeight = FontWeight.Bold) }
-            if (needShip) {
-                val d = vm.deliveryFor(o.id)
-                Text("Giao tới: ${o.address?.address?.takeIf { a -> a.isNotBlank() } ?: "—"}", style = MaterialTheme.typography.bodySmall)
-                Text("COD: ${vnd(money(o.total))} · ${o.deliveryProvider}", style = MaterialTheme.typography.bodySmall)
-                d?.driverName?.let { Text("Tài xế: $it · ${d.driverPhone.orEmpty()} · ${d.driverLicensePlate.orEmpty()}") }
-                if (d == null) Button({ vm.dispatch(o.id, o.deliveryProvider) }, Modifier.fillMaxWidth()) { Text("Gọi Shipper") }
+            
+            // Delivery quote section
+            if (canQuote && delivery?.fee == null) {
+                OutlinedButton({ vm.getOrderQuote(o, o.deliveryProvider) }, Modifier.fillMaxWidth()) {
+                    Text("📍 Lấy báo giá ship (phí, km, thời gian)")
+                }
             }
+            
+            delivery?.let { d ->
+                (d.distanceKm?.isNotBlank() == true || d.estimatedDurationMinutes != null).let { hasDetails ->
+                    if (hasDetails) {
+                        Card(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                                    Text("🚚 Báo giá giao hàng", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text(d.provider?.uppercase() ?: "AHAMOVE", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodySmall)
+                                }
+                                d.fee?.let { Text("Phí ship: ${vnd(money(it))}", color = MaterialTheme.colorScheme.onPrimaryContainer) }
+                                d.distanceKm?.let { Text("Quãng đường: $it km", color = MaterialTheme.colorScheme.onPrimaryContainer) }
+                                d.estimatedDurationMinutes?.let { Text("Thời gian dự kiến: $it phút", color = MaterialTheme.colorScheme.onPrimaryContainer) }
+                            }
+                        }
+                    }
+                }
+                d.driverName?.let { Text("Tài xế: $it · ${d.driverPhone.orEmpty()} · ${d.driverLicensePlate.orEmpty()}") }
+                if (d.fee == null && d.distanceKm == null && d.estimatedDurationMinutes == null && d.driverName == null) {
+                    Button({ vm.dispatch(o.id, o.deliveryProvider) }, Modifier.fillMaxWidth()) { Text("Gọi Shipper") }
+                }
+            }
+            
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (o.status in listOf("PENDING", "CONFIRMED", "PREPARING")) OutlinedButton(onReject) {
                     Text(if (o.status == "PENDING") "Từ chối" else "Huỷ")
