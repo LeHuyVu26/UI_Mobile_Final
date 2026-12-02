@@ -292,7 +292,7 @@ fun CreateRestaurant(vm: AppVm) {
         OutlinedTextField(
             value = phone,
             onValueChange = { phone = it },
-            label = { Text("SĐT quán (10–15 số)") },
+            label = { Text("SĐT quán") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
