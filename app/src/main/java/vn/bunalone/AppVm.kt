@@ -133,13 +133,12 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         // Danh sách quán của khách chỉ trả bản tóm tắt (không có địa chỉ) -> lấy bản đầy đủ trước khi báo giá
         if (r.addressLine.isBlank()) { r = Net.api.restaurant(r.id); rest = r }
         provider = selectedProvider
-        quote = Net.api.deliveryQuote(
-            DeliveryQuoteReq(
-                pickup = AddressReq(r.street, r.ward, r.district, r.city, latitude = r.latitude, longitude = r.longitude),
-                // endpoint /delivery/quote không nhận contact_name/contact_phone
-                dropoff = address.copy(contactName = null, contactPhone = null),
-                provider = selectedProvider,
-            )
+        val q = ServiceConfig.deliveryService.quote(r.address, address, selectedProvider)
+        quote = DeliveryQuoteRes(
+            provider = q.provider,
+            fee = q.fee.toString(),
+            distanceKm = q.distanceKm.toString(),
+            estimatedDurationMinutes = q.estimatedDurationMinutes,
         )
         quoteAddress = address
     }
@@ -175,7 +174,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
             a, code.trim().ifBlank { null }, note.ifBlank { null }, provider,
         )
         val o = Net.api.createOrder(body)
-        Net.api.pay(o.id, PayReq(method))
+        ServiceConfig.paymentGateway.createPayment(o.id, money(o.total), method)
         cart.clear(); quote = null; quoteAddress = null
         loadOrders(); msg = "Đặt hàng thành công"; onDone()
     }
@@ -193,12 +192,13 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     fun deliveryFor(orderId: String): DeliveryDto? = deliveries[orderId]
 
     fun loadDelivery(orderId: String) = viewModelScope.launch {
-        val d = try { Net.api.delivery(orderId) } catch (e: Exception) { null }
-        if (d == null) deliveries.remove(orderId) else deliveries[orderId] = d
+        val b = try { ServiceConfig.deliveryService.getDelivery(orderId) } catch (e: Exception) { null }
+        if (b == null) deliveries.remove(orderId) else deliveries[orderId] = b.toDeliveryDto()
     }
 
     fun dispatch(orderId: String, selectedProvider: String = provider) = run {
-        deliveries[orderId] = Net.api.dispatchDelivery(orderId, DeliveryDispatchReq(selectedProvider))
+        val b = ServiceConfig.deliveryService.dispatch(orderId, selectedProvider)
+        deliveries[orderId] = b.toDeliveryDto()
         loadOrders(); msg = "Đã gọi shipper"
     }
 
@@ -212,8 +212,14 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         val before = orders.firstOrNull { it.id == id }
         Net.api.setStatus(id, StatusReq(status, reason))
         // Giao xong -> xác nhận đã thu tiền; từ chối đơn đã trả trước -> hoàn tiền (đúng đề bài)
-        if (status == "DELIVERED") runCatching { val p = Net.api.payment(id); if (p.status != "COMPLETED") Net.api.confirmPayment(p.id) }
-        if (status == "CANCELLED" && before?.paymentStatus == "COMPLETED") runCatching { Net.api.refundPayment(Net.api.payment(id).id) }
+        if (status == "DELIVERED") runCatching {
+            val p = ServiceConfig.paymentGateway.getPayment(id)
+            if (p != null && p.status != "COMPLETED") ServiceConfig.paymentGateway.confirmPayment(p.paymentId)
+        }
+        if (status == "CANCELLED" && before?.paymentStatus == "COMPLETED") runCatching {
+            val p = ServiceConfig.paymentGateway.getPayment(id)
+            if (p != null) ServiceConfig.paymentGateway.refundPayment(p.paymentId)
+        }
         loadOrders()
         msg = if (status == "CANCELLED") "Đã báo lý do cho khách" else "Đã cập nhật đơn"
     }
