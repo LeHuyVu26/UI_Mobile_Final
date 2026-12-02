@@ -1,13 +1,37 @@
 package vn.bunalone
 
+import android.content.Context
 import android.location.Geocoder
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,15 +53,47 @@ import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import java.util.Locale
 
-data class LocationAddressResult(
-    val street: String = "",
-    val ward: String = "",
-    val district: String = "",
-    val city: String = "",
-    val fullAddress: String = ""
-)
+/** Toạ độ mặc định khi chưa có vị trí ban đầu (TP. Hồ Chí Minh). */
+private const val DEFAULT_LAT = 10.7769
+private const val DEFAULT_LNG = 106.7009
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Kết quả geocode: backend chỉ cần 1 chuỗi địa chỉ đầy đủ + toạ độ. */
+data class LocationAddressResult(val fullAddress: String = "")
+
+/** Reverse-geocode toạ độ thành địa chỉ đầy đủ. Chạy trên IO, trả về rỗng nếu lỗi/không có Geocoder. */
+private suspend fun reverseGeocode(context: Context, point: GeoPoint): String = withContext(Dispatchers.IO) {
+    if (!Geocoder.isPresent()) return@withContext ""
+    try {
+        val geocoder = Geocoder(context, Locale("vi", "VN"))
+        @Suppress("DEPRECATION")
+        val results = geocoder.getFromLocation(point.latitude, point.longitude, 1)
+        val a = results?.firstOrNull() ?: return@withContext ""
+        (0..a.maxAddressLineIndex)
+            .mapNotNull { a.getAddressLine(it) }
+            .joinToString(", ")
+            .ifBlank {
+                listOfNotNull(a.subThoroughfare, a.thoroughfare, a.subLocality, a.subAdminArea, a.adminArea)
+                    .filter { it.isNotBlank() }
+                    .joinToString(", ")
+            }
+    } catch (_: Exception) {
+        ""
+    }
+}
+
+/** Forward-geocode một chuỗi địa chỉ thành toạ độ. Trả về null nếu không tìm thấy. */
+private suspend fun geocodeQuery(context: Context, query: String): GeoPoint? = withContext(Dispatchers.IO) {
+    if (!Geocoder.isPresent()) return@withContext null
+    try {
+        val geocoder = Geocoder(context, Locale("vi", "VN"))
+        @Suppress("DEPRECATION")
+        val results = geocoder.getFromLocationName(query, 1)
+        results?.firstOrNull()?.let { GeoPoint(it.latitude, it.longitude) }
+    } catch (_: Exception) {
+        null
+    }
+}
+
 @Composable
 fun LocationPickerModal(
     initialLat: String?,
@@ -52,10 +108,14 @@ fun LocationPickerModal(
         Configuration.getInstance().userAgentValue = context.packageName
     }
 
-    val defaultLat = initialLat?.toDoubleOrNull() ?: 10.7769
-    val defaultLng = initialLng?.toDoubleOrNull() ?: 106.7009
+    val defaultPoint = remember(initialLat, initialLng) {
+        GeoPoint(
+            initialLat?.toDoubleOrNull() ?: DEFAULT_LAT,
+            initialLng?.toDoubleOrNull() ?: DEFAULT_LNG
+        )
+    }
 
-    var selectedPoint by remember { mutableStateOf(GeoPoint(defaultLat, defaultLng)) }
+    var selectedPoint by remember { mutableStateOf(defaultPoint) }
     var searchQuery by remember { mutableStateOf("") }
     var addressResult by remember { mutableStateOf(LocationAddressResult()) }
     var isGeocoding by remember { mutableStateOf(false) }
@@ -63,66 +123,26 @@ fun LocationPickerModal(
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     var markerRef by remember { mutableStateOf<Marker?>(null) }
 
-    fun updateAddressForPoint(point: GeoPoint) {
-        scope.launch {
-            isGeocoding = true
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    if (Geocoder.isPresent()) {
-                        val geocoder = Geocoder(context, Locale("vi", "VN"))
-                        @Suppress("DEPRECATION")
-                        val addresses = geocoder.getFromLocation(point.latitude, point.longitude, 1)
-                        if (!addresses.isNullOrEmpty()) {
-                            val a = addresses[0]
-                            val streetStr = listOfNotNull(a.subThoroughfare, a.thoroughfare).filter { it.isNotBlank() }.joinToString(" ")
-                                .ifBlank { a.featureName.orEmpty() }
-                            LocationAddressResult(
-                                street = streetStr,
-                                ward = a.subLocality.orEmpty(),
-                                district = a.subAdminArea ?: a.locality.orEmpty(),
-                                city = a.adminArea.orEmpty(),
-                                fullAddress = (0..a.maxAddressLineIndex).mapNotNull { a.getAddressLine(it) }.joinToString(", ")
-                            )
-                        } else LocationAddressResult()
-                    } else LocationAddressResult()
-                } catch (e: Exception) {
-                    LocationAddressResult()
-                }
-            }
-            addressResult = result
-            isGeocoding = false
-        }
+    // Di chuyển marker + map tới vị trí mới (dùng chung cho tap, kéo marker và tìm kiếm).
+    fun moveMapTo(point: GeoPoint) {
+        selectedPoint = point
+        markerRef?.position = point
+        mapViewRef?.controller?.animateTo(point)
+        mapViewRef?.invalidate()
     }
 
     LaunchedEffect(selectedPoint) {
-        updateAddressForPoint(selectedPoint)
+        isGeocoding = true
+        addressResult = LocationAddressResult(reverseGeocode(context, selectedPoint))
+        isGeocoding = false
     }
 
     fun searchAddress() {
-        if (searchQuery.isBlank()) return
+        val query = searchQuery.trim()
+        if (query.isBlank()) return
         scope.launch {
             isGeocoding = true
-            val foundPoint = withContext(Dispatchers.IO) {
-                try {
-                    if (Geocoder.isPresent()) {
-                        val geocoder = Geocoder(context, Locale("vi", "VN"))
-                        @Suppress("DEPRECATION")
-                        val addresses = geocoder.getFromLocationName(searchQuery, 1)
-                        if (!addresses.isNullOrEmpty()) {
-                            val a = addresses[0]
-                            GeoPoint(a.latitude, a.longitude)
-                        } else null
-                    } else null
-                } catch (e: Exception) {
-                    null
-                }
-            }
-            if (foundPoint != null) {
-                selectedPoint = foundPoint
-                mapViewRef?.controller?.animateTo(foundPoint)
-                markerRef?.position = foundPoint
-                mapViewRef?.invalidate()
-            }
+            geocodeQuery(context, query)?.let { moveMapTo(it) }
             isGeocoding = false
         }
     }
@@ -131,10 +151,7 @@ fun LocationPickerModal(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
-        ) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -151,12 +168,10 @@ fun LocationPickerModal(
                                 title = "Vị trí cửa hàng"
                                 isDraggable = true
                                 setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
-                                    override fun onMarkerDrag(m: Marker?) {}
-                                    override fun onMarkerDragStart(m: Marker?) {}
+                                    override fun onMarkerDrag(m: Marker?) = Unit
+                                    override fun onMarkerDragStart(m: Marker?) = Unit
                                     override fun onMarkerDragEnd(m: Marker?) {
-                                        m?.position?.let { p ->
-                                            selectedPoint = p
-                                        }
+                                        m?.position?.let { selectedPoint = it }
                                     }
                                 })
                             }
@@ -172,6 +187,7 @@ fun LocationPickerModal(
                                     }
                                     return true
                                 }
+
                                 override fun longPressHelper(p: GeoPoint?): Boolean = false
                             })
                             overlays.add(0, eventsOverlay)
@@ -261,7 +277,8 @@ fun LocationPickerModal(
                     ) {
                         Text("Tọa độ đã chọn:", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            "Vĩ độ: ${String.format(Locale.US, "%.6f", selectedPoint.latitude)} | Kinh độ: ${String.format(Locale.US, "%.6f", selectedPoint.longitude)}",
+                            "Vĩ độ: ${String.format(Locale.US, "%.6f", selectedPoint.latitude)} | " +
+                                "Kinh độ: ${String.format(Locale.US, "%.6f", selectedPoint.longitude)}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -288,9 +305,11 @@ fun LocationPickerModal(
                             }
                             Button(
                                 onClick = {
-                                    val latStr = String.format(Locale.US, "%.6f", selectedPoint.latitude)
-                                    val lngStr = String.format(Locale.US, "%.6f", selectedPoint.longitude)
-                                    onLocationSelected(latStr, lngStr, addressResult)
+                                    onLocationSelected(
+                                        String.format(Locale.US, "%.6f", selectedPoint.latitude),
+                                        String.format(Locale.US, "%.6f", selectedPoint.longitude),
+                                        addressResult
+                                    )
                                     onDismissRequest()
                                 },
                                 modifier = Modifier.weight(1f)

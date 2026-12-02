@@ -10,34 +10,49 @@ import kotlinx.serialization.Serializable
 @Serializable data class RegisterReq(val email: String, val phone: String, val password: String, @SerialName("full_name") val fullName: String, val role: String = "CUSTOMER")
 
 @Serializable data class DayScheduleDto(val closed: Boolean? = null, val open: String? = null, val close: String? = null)
+
+/**
+ * Backend `Address` value object dùng chung cho mọi endpoint
+ * (quán, báo giá ship, địa chỉ giao hàng, delivery):
+ * chỉ gồm 1 chuỗi địa chỉ đầy đủ + toạ độ, KHÔNG tách street/ward/district/city.
+ */
+@Serializable data class AddressBody(
+    val address: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+)
 @Serializable data class CustomScheduleDto(val date: String? = null, val closed: Boolean? = null, val open: String? = null, val close: String? = null)
 
 @Serializable data class RestaurantDto(
     val id: String, val name: String, val status: String = "",
     @SerialName("minimum_order_amount") val minOrder: String = "0", @SerialName("delivery_fee") val deliveryFee: String = "0",
     @SerialName("opening_time") val opening: String = "", @SerialName("closing_time") val closing: String = "",
-    val address: String = "", val street: String = "", val ward: String = "", val district: String = "", val city: String = "",
-    val latitude: String? = null, val longitude: String? = null,
+    // Backend trả `address` dưới dạng value object dùng chung {address, latitude, longitude}
+    val address: AddressBody = AddressBody(),
     @SerialName("busy_until") val busyUntil: String? = null,
     @SerialName("weekly_schedule") val weeklySchedule: Map<String, DayScheduleDto> = emptyMap(),
     @SerialName("custom_schedules") val customSchedules: List<CustomScheduleDto> = emptyList(),
-)
+) {
+    // Tiện ích giữ tương thích với code UI cũ
+    val addressLine: String get() = address.address
+    val latitude: String? get() = address.latitude?.toString()
+    val longitude: String? get() = address.longitude?.toString()
+}
 @Serializable data class RestPatch(
     @SerialName("delivery_fee") val deliveryFee: Double? = null, @SerialName("minimum_order_amount") val minOrder: Double? = null,
     @SerialName("opening_time") val opening: String? = null, @SerialName("closing_time") val closing: String? = null,
-    val status: String? = null, val address: String? = null, val latitude: String? = null, val longitude: String? = null,
+    val status: String? = null, val address: AddressBody? = null,
+    val latitude: String? = null, val longitude: String? = null,
     @SerialName("busy_until") val busyUntil: String? = null,
     @SerialName("weekly_schedule") val weeklySchedule: Map<String, DayScheduleDto>? = null,
     @SerialName("custom_schedules") val customSchedules: List<CustomScheduleDto>? = null,
 )
 @Serializable data class BusyReq(@SerialName("duration_minutes") val durationMinutes: Int? = null)
 @Serializable data class RestaurantReq(
-    val name: String, val address: String, val phone: String,
+    val name: String, val address: AddressBody, val phone: String,
     @SerialName("opening_time") val opening: String, @SerialName("closing_time") val closing: String,
     @SerialName("delivery_radius_km") val radiusKm: Double = 10.0, @SerialName("minimum_order_amount") val minOrder: Double = 0.0,
-    @SerialName("delivery_fee") val deliveryFee: Double = 0.0, val status: String = "ACTIVE",
-    val latitude: String? = null, val longitude: String? = null,
-    val street: String = "", val ward: String = "", val district: String = "", val city: String = "",
+    @SerialName("delivery_fee") val deliveryFee: Double = 0.0, val status: String = "ACTIVE"
 )
 
 @Serializable data class CatReq(val name: String, @SerialName("display_order") val displayOrder: Int = 0)
@@ -86,18 +101,8 @@ import kotlinx.serialization.Serializable
     val status: String = "ACTIVE",
 )
 
-@Serializable data class AddressReq(
-    val street: String, val ward: String, val district: String, val city: String,
-    @SerialName("contact_name") val contactName: String? = null, @SerialName("contact_phone") val contactPhone: String? = null,
-    val latitude: String? = null, val longitude: String? = null,
-)
-@Serializable data class AddressRes(
-    val street: String = "", val ward: String = "", val district: String = "", val city: String = "",
-    @SerialName("contact_name") val contactName: String? = null, @SerialName("contact_phone") val contactPhone: String? = null,
-    val latitude: String? = null, val longitude: String? = null,
-)
 @Serializable data class DeliveryQuoteReq(
-    val pickup: AddressReq, val dropoff: AddressReq, val provider: String = "AHAMOVE",
+    val pickup: AddressBody, val dropoff: AddressBody, val provider: String = "AHAMOVE",
 )
 @Serializable data class DeliveryQuoteRes(
     val provider: String, val fee: String, @SerialName("distance_km") val distanceKm: String,
@@ -111,8 +116,8 @@ import kotlinx.serialization.Serializable
     @SerialName("distance_km") val distanceKm: String? = null,
     @SerialName("estimated_duration_minutes") val estimatedDurationMinutes: Int? = null,
     val fee: String? = null, @SerialName("tracking_url") val trackingUrl: String? = null,
-    @SerialName("pickup_address") val pickupAddress: AddressRes? = null,
-    @SerialName("dropoff_address") val dropoffAddress: AddressRes? = null,
+    @SerialName("pickup_address") val pickupAddress: AddressBody? = null,
+    @SerialName("dropoff_address") val dropoffAddress: AddressBody? = null,
 )
 
 @Serializable data class OrderItemReq(
@@ -120,7 +125,7 @@ import kotlinx.serialization.Serializable
     @SerialName("special_instructions") val note: String? = null, @SerialName("modifier_ids") val modifierIds: List<String> = emptyList(),
 )
 @Serializable data class OrderReq(
-    @SerialName("restaurant_id") val restaurantId: String, val items: List<OrderItemReq>, @SerialName("delivery_address") val address: AddressReq,
+    @SerialName("restaurant_id") val restaurantId: String, val items: List<OrderItemReq>, @SerialName("delivery_address") val address: AddressBody,
     @SerialName("promotion_code") val promo: String? = null, val notes: String? = null,
     @SerialName("delivery_provider") val deliveryProvider: String = "AHAMOVE",
 )
@@ -135,7 +140,7 @@ import kotlinx.serialization.Serializable
     @SerialName("payment_status") val paymentStatus: String = "PENDING", val items: List<OrderItemDto> = emptyList(),
     val subtotal: String = "0", @SerialName("discount_amount") val discount: String = "0",
     @SerialName("delivery_fee") val deliveryFee: String = "0", @SerialName("total_amount") val total: String = "0",
-    @SerialName("delivery_address") val address: AddressRes? = null, val notes: String? = null,
+    @SerialName("delivery_address") val address: AddressBody? = null, val notes: String? = null,
     @SerialName("delivery_provider") val deliveryProvider: String = "AHAMOVE", @SerialName("created_at") val createdAt: String = "",
 )
 @Serializable data class StatusReq(val status: String, val reason: String? = null)

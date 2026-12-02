@@ -90,9 +90,8 @@ fun OwnerOrderCard(vm: AppVm, o: OrderDto, onReject: () -> Unit) {
                 Text("Đơn #${o.id.take(6)}", fontWeight = FontWeight.Bold)
                 Text(statusVi(o.status), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
-            o.address?.let {
-                Text(listOf(it.street, it.ward, it.district, it.city).filter { x -> x.isNotBlank() }.joinToString(", "), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
-                it.contactName?.let { n -> Text("Người nhận: $n · ${it.contactPhone.orEmpty()}", style = MaterialTheme.typography.bodySmall) }
+            o.address?.address?.takeIf { it.isNotBlank() }?.let {
+                Text(it, color = Color.Gray, style = MaterialTheme.typography.bodySmall)
             }
             o.items.forEach { l ->
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -114,7 +113,7 @@ fun OwnerOrderCard(vm: AppVm, o: OrderDto, onReject: () -> Unit) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text(pay); Text(vnd(money(o.total)), fontWeight = FontWeight.Bold) }
             if (needShip) {
                 val d = vm.deliveryFor(o.id)
-                Text("Giao tới: ${o.address?.let { listOf(it.street, it.ward, it.district, it.city).joinToString(", ") } ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                Text("Giao tới: ${o.address?.address?.takeIf { a -> a.isNotBlank() } ?: "—"}", style = MaterialTheme.typography.bodySmall)
                 Text("COD: ${vnd(money(o.total))} · ${o.deliveryProvider}", style = MaterialTheme.typography.bodySmall)
                 d?.driverName?.let { Text("Tài xế: $it · ${d.driverPhone.orEmpty()} · ${d.driverLicensePlate.orEmpty()}") }
                 if (d == null) Button({ vm.dispatch(o.id, o.deliveryProvider) }, Modifier.fillMaxWidth()) { Text("Gọi Shipper") }

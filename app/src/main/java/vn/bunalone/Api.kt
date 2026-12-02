@@ -56,6 +56,7 @@ interface Api {
 
 object Net {
     @Volatile var token: String? = null
+    @Volatile var baseUrl: String = BASE_URL
     val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true; encodeDefaults = true }
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder().readTimeout(ZERO).addInterceptor { chain ->
@@ -64,7 +65,7 @@ object Net {
         }.build()
     }
     val api: Api by lazy {
-        Retrofit.Builder().baseUrl(BASE_URL).client(client)
+        Retrofit.Builder().baseUrl(baseUrl).client(client)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build().create(Api::class.java)
     }

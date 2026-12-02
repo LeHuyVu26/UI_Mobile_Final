@@ -42,6 +42,8 @@ fun OwnerShop(vm: AppVm) {
     var close by remember(r.id, r.closing) { mutableStateOf(r.closing.take(5).ifBlank { "21:00" }) }
     var lat by remember(r.id, r.latitude) { mutableStateOf(r.latitude.orEmpty()) }
     var lng by remember(r.id, r.longitude) { mutableStateOf(r.longitude.orEmpty()) }
+    // Backend chỉ lưu 1 trường địa chỉ đầy đủ (không tách xã/quận/thành phố)
+    var addr by remember(r.id, r.addressLine) { mutableStateOf(r.addressLine) }
     var showMapPicker by remember { mutableStateOf(false) }
 
     val weekly = remember(r.id, r.weeklySchedule) {
@@ -59,9 +61,10 @@ fun OwnerShop(vm: AppVm) {
             initialLat = lat,
             initialLng = lng,
             onDismissRequest = { showMapPicker = false },
-            onLocationSelected = { newLat, newLng, _ ->
+            onLocationSelected = { newLat, newLng, locAddress ->
                 lat = newLat
                 lng = newLng
+                if (locAddress.fullAddress.isNotBlank()) addr = locAddress.fullAddress
             }
         )
     }
@@ -74,9 +77,8 @@ fun OwnerShop(vm: AppVm) {
                     Text(if (on) "Đang mở cửa, nhận đơn" else "Đã đóng cửa, không nhận đơn", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     if (on) OutlinedButton({ vm.toggleShop() }) { Text("Đóng cửa") } else Button({ vm.toggleShop() }) { Text("Mở cửa") }
                 }
-                val fullAddr = r.address.ifBlank { listOf(r.street, r.ward, r.district, r.city).filter { it.isNotBlank() }.joinToString(", ") }
-                if (fullAddr.isNotBlank()) {
-                    Text("📍 $fullAddr", color = MaterialTheme.colorScheme.outline)
+                if (addr.isNotBlank()) {
+                    Text("📍 $addr", color = MaterialTheme.colorScheme.outline)
                 }
                 r.busyUntil?.let { Text("Đang bận đến: $it", color = MaterialTheme.colorScheme.error) }
                 Text("Tạm bận (không nhận đơn)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
@@ -144,14 +146,30 @@ fun OwnerShop(vm: AppVm) {
                 ) {
                     Text("📍 Chọn / Đổi vị trí trên bản đồ")
                 }
+
+                OutlinedTextField(
+                    value = addr,
+                    onValueChange = { addr = it },
+                    label = { Text("Địa chỉ quán") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    supportingText = { Text("Nhập địa chỉ đầy đủ (tự điền khi chọn trên bản đồ, có thể sửa)") }
+                )
+
                 Button({
                     val badWeekly = weekly.values.any { it.closed != true && (!validHhMm(it.open) || !validHhMm(it.close)) }
                     val badCustom = custom.any { it.closed != true && (!validHhMm(it.open) || !validHhMm(it.close)) }
                     if (!validHhMm(open) || !validHhMm(close)) vm.msg = "Giờ theo dạng HH:MM, ví dụ 06:00"
                     else if (badWeekly || badCustom) vm.msg = "Kiểm tra giờ mở/đóng trong lịch"
+                    else if (addr.isBlank()) vm.msg = "Nhập địa chỉ quán"
                     else vm.saveShop(
                         RestPatch(
                             money(fee), money(min), open.trim(), close.trim(),
+                            address = AddressBody(
+                                address = addr.trim(),
+                                latitude = lat.toDoubleOrNull(),
+                                longitude = lng.toDoubleOrNull(),
+                            ),
                             latitude = lat.ifBlank { null }, longitude = lng.ifBlank { null },
                             weeklySchedule = weekly.toMap(), customSchedules = custom.toList(),
                         )
@@ -225,9 +243,8 @@ fun CreateRestaurant(vm: AppVm) {
             onLocationSelected = { newLat, newLng, locAddress ->
                 lat = newLat
                 lng = newLng
-                val filledAddr = locAddress.fullAddress.ifBlank { locAddress.street }
-                if (filledAddr.isNotBlank()) {
-                    address = filledAddr
+                if (locAddress.fullAddress.isNotBlank()) {
+                    address = locAddress.fullAddress
                 }
             }
         )
@@ -266,9 +283,10 @@ fun CreateRestaurant(vm: AppVm) {
         OutlinedTextField(
             value = address,
             onValueChange = { address = it },
-            label = { Text("Địa chỉ cửa hàng (tự điền từ bản đồ / có thể sửa)") },
+            label = { Text("Địa chỉ cửa hàng") },
             modifier = Modifier.fillMaxWidth(),
-            singleLine = true
+            singleLine = true,
+            supportingText = { Text("Nhập địa chỉ đầy đủ (tự điền khi chọn trên bản đồ, có thể sửa)") }
         )
 
         OutlinedTextField(
@@ -339,16 +357,18 @@ fun CreateRestaurant(vm: AppVm) {
             else vm.createRestaurant(
                 RestaurantReq(
                     name = name.trim(),
-                    address = address.trim(),
+                    address = AddressBody(
+                        address = address.trim(),
+                        latitude = lat.toDoubleOrNull(),
+                        longitude = lng.toDoubleOrNull(),
+                    ),
                     phone = phone.trim(),
                     opening = open.trim(),
                     closing = close.trim(),
                     radiusKm = 10.0,
                     minOrder = money(min),
                     deliveryFee = money(fee),
-                    status = "ACTIVE",
-                    latitude = lat.ifBlank { null },
-                    longitude = lng.ifBlank { null }
+                    status = "ACTIVE"
                 )
             )
         }, Modifier.fillMaxWidth().padding(top = 4.dp)) { Text("Tạo quán") }
