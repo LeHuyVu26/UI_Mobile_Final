@@ -17,22 +17,34 @@ import androidx.compose.ui.unit.dp
 fun CartTab(vm: AppVm, onOrdered: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
-    var street by remember { mutableStateOf("") }
-    var ward by remember { mutableStateOf("") }
-    var district by remember { mutableStateOf("") }
-    var city by remember { mutableStateOf("TP. Hồ Chí Minh") }
+    var address by remember { mutableStateOf("") }
     var cname by remember { mutableStateOf(vm.user?.fullName.orEmpty()) }
     var cphone by remember { mutableStateOf("") }
     var lat by remember { mutableStateOf("") }
     var lng by remember { mutableStateOf("") }
     var method by remember { mutableStateOf("CASH") }
-    var localProvider by remember(vm.provider) { mutableStateOf(vm.provider) }
+    var showMapPicker by remember { mutableStateOf(false) }
 
     if (vm.cart.isEmpty()) {
         Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Giỏ hàng trống") }
         return
     }
-    val address = AddressReq(street, ward, district, city, cname.ifBlank { null }, cphone.ifBlank { null }, lat.ifBlank { null }, lng.ifBlank { null })
+
+    if (showMapPicker) {
+        LocationPickerModal(
+            initialLat = lat,
+            initialLng = lng,
+            onDismissRequest = { showMapPicker = false },
+            onLocationSelected = { newLat, newLng, locAddress ->
+                lat = newLat
+                lng = newLng
+                if (locAddress.fullAddress.isNotBlank()) address = locAddress.fullAddress
+            }
+        )
+    }
+
+    // Backend dùng 1 value object Address duy nhất cho mọi endpoint: {address, latitude, longitude}
+    val addrBody = AddressBody(address.trim(), lat.toDoubleOrNull(), lng.toDoubleOrNull())
     val sub = vm.subtotal()
     val disc = vm.discountEstimate(code)
     val fee = vm.deliveryFee()
@@ -64,33 +76,43 @@ fun CartTab(vm: AppVm, onOrdered: () -> Unit) {
         }
         item {
             Text("Địa chỉ nhận hàng", style = MaterialTheme.typography.titleMedium)
-            for ((v, set, label) in listOf(
-                Triple(street, { s: String -> street = s }, "Số nhà, đường"),
-                Triple(ward, { s: String -> ward = s }, "Phường/Xã"),
-                Triple(district, { s: String -> district = s }, "Quận/Huyện"),
-                Triple(city, { s: String -> city = s }, "Tỉnh/Thành phố"),
-                Triple(cname, { s: String -> cname = s }, "Người nhận"),
-                Triple(cphone, { s: String -> cphone = s }, "SĐT người nhận"),
-                Triple(lat, { s: String -> lat = s }, "Vĩ độ (tuỳ chọn)"),
-                Triple(lng, { s: String -> lng = s }, "Kinh độ (tuỳ chọn)"),
-            )) OutlinedTextField(v, set, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(
+                address, { address = it },
+                label = { Text("Địa chỉ giao hàng") },
+                modifier = Modifier.fillMaxWidth(),
+                supportingText = { Text("Nhập địa chỉ đầy đủ (số nhà, đường, phường/xã, quận/huyện, tỉnh/thành)") }
+            )
+            Button(
+                onClick = { showMapPicker = true },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            ) { Text("📍 Chọn vị trí trên bản đồ") }
+            if (lat.isNotBlank() && lng.isNotBlank()) {
+                Text(
+                    "📍 Vĩ độ $lat · Kinh độ $lng",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            OutlinedTextField(cname, { cname = it }, label = { Text("Người nhận") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(cphone, { cphone = it }, label = { Text("SĐT người nhận") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(note, { note = it }, label = { Text("Ghi chú giao hàng") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(code, { code = it }, label = { Text("Mã giảm giá") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Text("Đơn vị giao hàng", style = MaterialTheme.typography.titleMedium)
-            Row {
-                for (p in listOf("AHAMOVE" to "AhaMove", "LALAMOVE" to "Lalamove")) {
-                    FilterChip(localProvider == p.first, { localProvider = p.first }, { Text(p.second) }, Modifier.padding(end = 8.dp))
-                }
-            }
             Button({
-                if (listOf(street, ward, district, city).any { it.isBlank() }) vm.msg = "Nhập đầy đủ địa chỉ"
-                else vm.requestQuote(address, localProvider)
+                if (address.isBlank()) vm.msg = "Nhập địa chỉ giao hàng"
+                else vm.requestQuote(addrBody, "AHAMOVE")
             }, Modifier.fillMaxWidth()) { Text("Báo giá ship") }
             q?.let {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("${it.provider} · ${vnd(money(it.fee))}", fontWeight = FontWeight.Bold)
-                        Text("${it.distanceKm} km · dự kiến ${it.estimatedDurationMinutes} phút", color = Color.Gray)
+                Card(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("🚚 Báo giá ship: ${vnd(money(it.fee))}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("Quãng đường: ${it.distanceKm} km · Thời gian dự kiến: ${it.estimatedDurationMinutes} phút", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -107,8 +129,8 @@ fun CartTab(vm: AppVm, onOrdered: () -> Unit) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Phí giao hàng"); Text(vnd(fee)) }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) { Text("Tổng", fontWeight = FontWeight.Bold); Text(vnd(sub - disc + fee), fontWeight = FontWeight.Bold) }
             Button({
-                if (listOf(street, ward, district, city).any { it.isBlank() }) vm.msg = "Nhập đầy đủ địa chỉ"
-                else vm.placeOrder(address, code, note, method, onOrdered)
+                if (address.isBlank()) vm.msg = "Nhập địa chỉ giao hàng"
+                else vm.placeOrder(addrBody, code, note, method, onOrdered)
             }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Đặt hàng") }
         }
     }

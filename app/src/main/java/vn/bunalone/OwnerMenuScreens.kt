@@ -30,6 +30,9 @@ fun OwnerMenu(vm: AppVm) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
+            vm.rest?.let { r ->
+                Text(r.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            }
             Text("Thực đơn", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(catName, { catName = it }, label = { Text("Tên danh mục mới") }, modifier = Modifier.weight(1f), singleLine = true)
