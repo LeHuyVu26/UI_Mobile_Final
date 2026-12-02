@@ -42,7 +42,6 @@ import kotlinx.serialization.Serializable
     @SerialName("delivery_fee") val deliveryFee: Double? = null, @SerialName("minimum_order_amount") val minOrder: Double? = null,
     @SerialName("opening_time") val opening: String? = null, @SerialName("closing_time") val closing: String? = null,
     val status: String? = null, val address: AddressBody? = null,
-    val latitude: String? = null, val longitude: String? = null,
     @SerialName("busy_until") val busyUntil: String? = null,
     @SerialName("weekly_schedule") val weeklySchedule: Map<String, DayScheduleDto>? = null,
     @SerialName("custom_schedules") val customSchedules: List<CustomScheduleDto>? = null,

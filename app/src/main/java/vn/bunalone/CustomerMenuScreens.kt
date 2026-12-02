@@ -1,10 +1,12 @@
 package vn.bunalone
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -45,12 +47,51 @@ fun CustomerApp(vm: AppVm) {
 @Composable
 fun MenuTab(vm: AppVm) {
     var pick by remember { mutableStateOf<MenuItemDto?>(null) }
+    var showRestPicker by remember { mutableStateOf(false) }
+
+    if (showRestPicker) {
+        AlertDialog(
+            onDismissRequest = { showRestPicker = false },
+            title = { Text("Chọn nhà hàng") },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(vm.restaurants) { r ->
+                        Card(
+                            Modifier.fillMaxWidth().clickable {
+                                vm.pickRestaurant(r)
+                                showRestPicker = false
+                            },
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (vm.rest?.id == r.id) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text(r.name, fontWeight = FontWeight.Bold)
+                                Text("Phí giao: ${vnd(money(r.deliveryFee))} · Tối thiểu: ${vnd(money(r.minOrder))}", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ showRestPicker = false }) { Text("Đóng") } }
+        )
+    }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(vm.rest?.name ?: "Chưa có quán", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                TextButton({ vm.logout() }) { Text("Đăng xuất") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).clickable { showRestPicker = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(vm.rest?.name ?: "Chọn quán ▼", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    }
+                    Text("Nhấn để đổi quán", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+                Row {
+                    TextButton({ vm.refreshMenu() }) { Icon(Icons.Default.Refresh, null); Text(" Tải lại") }
+                    TextButton({ vm.logout() }) { Text("Đăng xuất") }
+                }
             }
+            Spacer(Modifier.height(4.dp))
             Text("Xin chào, ${vm.user?.fullName ?: "Khách hàng"}", color = Color.Gray)
             vm.rest?.let { Text("Phí giao ${vnd(money(it.deliveryFee))} · đơn tối thiểu ${vnd(money(it.minOrder))}", color = Color.Gray) }
             vm.promos.filter { it.status == "ACTIVE" }.forEach {

@@ -171,7 +171,6 @@ fun OwnerShop(vm: AppVm) {
                                 latitude = lat.toDoubleOrNull(),
                                 longitude = lng.toDoubleOrNull(),
                             ),
-                            latitude = lat.ifBlank { null }, longitude = lng.ifBlank { null },
                             weeklySchedule = weekly.toMap(), customSchedules = custom.toList(),
                         )
                     )

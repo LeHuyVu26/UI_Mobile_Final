@@ -114,6 +114,8 @@ class AppVm(app: Application) : AndroidViewModel(app) {
 
     fun refreshOrders() = run { loadOrders() }
 
+    fun refreshMenu() = run { loadMenu() }
+
     /** Khi chủ quán nhấn vào đơn: tải lại đơn mới nhất từ backend */
     fun refreshOrder(orderId: String) = viewModelScope.launch {
         val fresh = try { Net.api.order(orderId) } catch (e: Exception) {
